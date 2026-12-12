@@ -1,0 +1,288 @@
+library(limma)
+library(pheatmap)
+library(reshape2)
+library(ggpubr)
+expFile="GeneExp.txt"      
+rt=read.table(expFile, header=T, sep="\t", check.names=F)
+rt=as.matrix(rt)
+rownames(rt)=rt[,1]
+exp=rt[,2:ncol(rt)]
+dimnames=list(
+  rownames(exp),
+  colnames(exp)
+)
+data=matrix(
+  as.numeric(as.matrix(exp)),
+  nrow=nrow(exp),
+  dimnames=dimnames
+)
+data=avereps(data)
+exp=data
+Type=gsub("(.*)\\_(.*)", "\\2", colnames(data))
+cat("")
+print(unique(Type))
+sigVec=c()
+sigGeneVec=c()
+for(i in row.names(data)){
+  test=wilcox.test(data[i,] ~ Type)
+  pvalue=test$p.value
+  Sig=ifelse(
+    pvalue<0.001,"***",
+    ifelse(
+      pvalue<0.01,"**",
+      ifelse(pvalue<0.05,"*","")
+    )
+  )
+  if(pvalue<0.05){
+    sigVec=c(sigVec, paste0(i, Sig))
+    sigGeneVec=c(sigGeneVec, i)
+  }
+}
+allData=data
+groupNames=unique(Type)
+AD_group=grep(
+  "^(AD|Alzheimer|Alzheimer's disease)$",
+  groupNames,
+  ignore.case=T,
+  value=T
+)
+Control_group=grep(
+  "^(Control|Ctrl|Con|Normal|Healthy|HC)$",
+  groupNames,
+  ignore.case=T,
+  value=T
+)
+if(length(AD_group)!=1 || length(Control_group)!=1){
+  cat("")
+  cat("")
+  print(groupNames)
+  stop(
+    ""
+  )
+}
+cat("")
+cat("")
+statList=list()
+for(i in row.names(allData)){
+  test=wilcox.test(allData[i,] ~ Type)
+  pvalue=test$p.value
+  AD_value=as.numeric(
+    allData[i, Type==AD_group]
+  )
+  Control_value=as.numeric(
+    allData[i, Type==Control_group]
+  )
+  median_AD=median(
+    AD_value,
+    na.rm=T
+  )
+  median_Control=median(
+    Control_value,
+    na.rm=T
+  )
+  mean_AD=mean(
+    AD_value,
+    na.rm=T
+  )
+  mean_Control=mean(
+    Control_value,
+    na.rm=T
+  )
+  median_difference=
+    median_AD-median_Control
+  direction=ifelse(
+    median_difference>0,
+    "Up",
+    ifelse(
+      median_difference<0,
+      "Down",
+      "Unchanged"
+    )
+  )
+  statList[[i]]=data.frame(
+    Gene=i,
+    Median_AD=median_AD,
+    Median_Control=median_Control,
+    Median_Difference_AD_minus_Control=median_difference,
+    Mean_AD=mean_AD,
+    Mean_Control=mean_Control,
+    P.Value=pvalue,
+    Direction=direction,
+    stringsAsFactors=FALSE
+  )
+}
+statTable=do.call(
+  rbind,
+  statList
+)
+rownames(statTable)=NULL
+statTable$BH.adjusted.P=
+  p.adjust(
+    statTable$P.Value,
+    method="BH"
+  )
+statTable$Nominal_P_less_0.05=
+  ifelse(
+    statTable$P.Value<0.05,
+    "Yes",
+    "No"
+  )
+statTable$BH_adjusted_P_less_0.05=
+  ifelse(
+    statTable$BH.adjusted.P<0.05,
+    "Yes",
+    "No"
+  )
+statTable=
+  statTable[
+    order(statTable$P.Value),
+  ]
+write.table(
+  statTable,
+  file="Supplementary_Table_Sx_CoreGenes_SensitivityAnalysis.txt",
+  sep="\t",
+  quote=F,
+  row.names=F
+)
+write.csv(
+  statTable,
+  file="Supplementary_Table_Sx_CoreGenes_SensitivityAnalysis.csv",
+  row.names=F
+)
+nominalSigTable=
+  statTable[
+    statTable$P.Value<0.05,
+  ]
+write.table(
+  nominalSigTable,
+  file="19_Nominal_Significant_Genes_SensitivityAnalysis.txt",
+  sep="\t",
+  quote=F,
+  row.names=F
+)
+cat("")
+cat("")
+cat(
+  "",
+  sum(statTable$P.Value<0.05),
+  "\n"
+)
+cat(
+  "",
+  sum(statTable$BH.adjusted.P<0.05),
+  "\n"
+)
+cat("=============================================\n\n")
+cat("")
+print(
+  statTable$Gene[
+    statTable$P.Value<0.05
+  ]
+)
+cat("")
+print(
+  statTable$Gene[
+    statTable$BH.adjusted.P<0.05
+  ]
+)
+data=data[sigGeneVec,]
+outTab=rbind(
+  ID=colnames(data),
+  data
+)
+write.table(
+  outTab,
+  file="diffGeneExp.txt",
+  sep="\t",
+  quote=F,
+  col.names=F
+)
+row.names(data)=sigVec
+names(Type)=colnames(data)
+Type_annotation=as.data.frame(Type)
+pdf(
+  file="heatmap.pdf",
+  width=7,
+  height=4.5
+)
+pheatmap(
+  data,
+  annotation=Type_annotation,
+  color=colorRampPalette(
+    c(
+      rep("#91C2B8",2),
+      "white",
+      rep("#D1B6D1",2)
+    )
+  )(100),
+  cluster_cols=F,
+  cluster_rows=T,
+  scale="row",
+  show_colnames=F,
+  show_rownames=T,
+  fontsize=7,
+  fontsize_row=7,
+  fontsize_col=7
+)
+dev.off()
+exp=as.data.frame(
+  t(exp)
+)
+exp=cbind(
+  exp,
+  Type=Type
+)
+boxData=melt(
+  exp,
+  id.vars=c("Type")
+)
+colnames(boxData)=
+  c(
+    "Type",
+    "Gene",
+    "Expression"
+  )
+p=ggboxplot(
+  boxData,
+  x="Gene",
+  y="Expression",
+  color="Type",
+  xlab="",
+  ylab="Gene expression",
+  legend.title="Type",
+  palette=c(
+    "#91C2B8",
+    "#D1B6D1"
+  ),
+  add="point",
+  width=0.8
+)
+p=p+rotate_x_text(60)
+p1=p+
+  stat_compare_means(
+    aes(group=Type),
+    method="wilcox.test",
+    symnum.args=list(
+      cutpoints=c(
+        0,
+        0.001,
+        0.01,
+        0.05,
+        1
+      ),
+      symbols=c(
+        "***",
+        "**",
+        "*",
+        " "
+      )
+    ),
+    label="p.signif"
+  )
+pdf(
+  file="boxplot.pdf",
+  width=12,
+  height=5
+)
+print(p1)
+dev.off()
